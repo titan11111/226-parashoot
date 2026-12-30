@@ -226,17 +226,36 @@
             background: radial-gradient(circle at 30% 30%, #ff6347, #cd3700);
         }
 
+
+        .flight-info {font-size:12px;min-height:18px;color:#234;flex-shrink:0;text-align:center}
+        .modal-msg {white-space:pre-line}
+        button.control-btn.is-held {transform:translateY(4px);box-shadow:none;background:#174d7a}
+        #actionBtn:disabled {filter:grayscale(.65);opacity:.7}
+        .game-container {min-height:0}
+        .controller-area {max-width:500px;padding:6px 10px calc(8px + env(safe-area-inset-bottom));gap:10px}
+        button {touch-action:none}
+        @media (orientation:landscape) and (max-height:500px) {
+            body {display:grid;grid-template-columns:1fr minmax(140px,300px) 1fr;grid-template-rows:auto auto minmax(0,1fr);gap:3px;padding:4px}
+            h1 {grid-column:1 / 4;font-size:16px;margin:0}
+            .score-board {grid-column:1 / 4;justify-content:center;margin:0;font-size:12px}
+            .game-container {grid-column:2;grid-row:3;height:100%;margin:0}
+            .wind-indicator {grid-column:1;grid-row:3;font-size:12px;align-self:start}
+            .flight-info {grid-column:3;grid-row:3;align-self:start;font-size:11px}
+            .controller-area {position:fixed;bottom:8px;left:5%;width:90%;max-width:none;padding:0;pointer-events:none}
+            .controller-area button {pointer-events:auto;width:52px;height:52px}
+            .d-pad {gap:5px}
+        }
     </style>
 </head>
 <body>
     <h1>🪂 パラシュート着陸ゲーム</h1>
     <div class="score-board">
         <div class="score-item">ステージ: <span id="stage">1</span> / 10</div>
-        <div class="score-item">最高記録: <span id="best">0</span></div>
+        <div class="score-item">最高クリア: <span id="best">0</span></div>
     </div>
     
     <div class="game-container">
-        <canvas id="gameCanvas" width="400" height="600"></canvas>
+        <canvas id="gameCanvas" width="400" height="600" aria-label="左右で風を起こし、Aで浮いて島へ着地するゲーム"></canvas>
         
         <div id="gameOverlay">
             <div class="modal-content">
@@ -247,7 +266,7 @@
         </div>
     </div>
 
-    <div class="wind-indicator" id="windIndicator">風: Lv.0</div>
+    <div class="wind-indicator" id="windIndicator" aria-live="off">自然風: 無風</div><div id="flightInfo" class="flight-info"></div>
     
     <div class="controller-area">
         <div class="d-pad">
@@ -256,7 +275,7 @@
         </div>
         
         <div class="action-btn-container">
-            <button id="actionBtn">A</button>
+            <button id="actionBtn" aria-label="ふわりと浮く">A</button>
         </div>
     </div>
 
@@ -457,760 +476,264 @@
         imgKarasu.onerror = function() { karasuLoaded = false; };
         imgKarasu.src = 'karasu.png';
 
-        // --- ゲーム定数 ---
-        const CANVAS_WIDTH = 400;
-        const CANVAS_HEIGHT = 600;
-        const CANVAS_ASPECT = CANVAS_WIDTH / CANVAS_HEIGHT;
-        
-        // プレイヤー定数
-        const PLAYER_START_X = 200;
-        const PLAYER_START_Y = 50;
-        const PLAYER_RADIUS = 30;
-        const PLAYER_SIZE = 100;
-        const PLAYER_JUMP_POWER = -1.65;
-        const PLAYER_BOUNDARY_MARGIN = 15;
-        const PLAYER_SAFE_MARGIN = 15;
-        const PLAYER_PANIC_MARGIN = 20;
-        const PLAYER_NEAR_GROUND_Y = 400;
-        
-        // 風の定数
-        const WIND_STRENGTH_LEFT = -0.3;
-        const WIND_STRENGTH_RIGHT = 0.3;
-        const WIND_MAX = 0.6;
-        const WIND_THRESHOLD = 0.05;
-        const WIND_WINDY_THRESHOLD = 0.1;
-        const WIND_BASE_STRENGTH = 0.1;
-        const WIND_STAGE_INCREMENT = 0.01;
-        const WIND_CHANGE_INTERVAL = 60;
-        const WIND_SMOOTH_FACTOR = 0.05;
-        
-        // 物理定数
-        const BASE_GRAVITY_SPEED = 0.85;
-        const GRAVITY_RECOVERY = 0.05;
-        const FRICTION = 0.95;
-        
-        // 衝突判定定数
-        const KARASU_COLLISION_DISTANCE = 55;
-        const GROUND_LEVEL_OFFSET = 15;
-        const LANDING_Y_OFFSET = 10;
-        
-        // カラス定数
-        const KARASU_WIDTH = 120;
-        const KARASU_HEIGHT = 90;
-        const KARASU_SPAWN_STAGE = 3;
-        const KARASU_SPAWN_OFFSET = 100;
-        const KARASU_SPAWN_Y_MIN = 50;
-        const KARASU_SPAWN_Y_RANGE = 300;
-        
-        // 着陸エリア定数
-        const LANDING_BASE_WIDTH = 120;
-        const LANDING_WIDTH_REDUCTION = 3;
-        const LANDING_MIN_WIDTH = 20;
-        const LANDING_CENTER_X = 200;
-        const LANDING_Y = 550;
-        
-        // 雲の定数
-        const CLOUD_COUNT = 5;
-        const CLOUD_SIZE_MIN = 20;
-        const CLOUD_SIZE_RANGE = 30;
-        const CLOUD_SPEED_MIN = 0.3;
-        const CLOUD_SPEED_RANGE = 0.5;
-        const CLOUD_SPAWN_Y_MAX = 400;
-        
-        // サメの定数
-        const SHARK_WIDTH = 300;
-        const SHARK_HEIGHT = 175;
-        const SHARK_Y_OFFSET = 80;
-        const SHARK_FLOAT_AMPLITUDE = 8;
-        const SHARK_FLOAT_PERIOD = 800;
-        
-        // ゲーム設定定数
-        const MAX_STAGE = 10;
-        const RESULT_DELAY = 500;
-        const RESIZE_DELAY = 100;
-        
-        // --- クラス定義 ---
-        
-        // プレイヤークラス
-        class Player {
-            constructor() {
-                this.reset();
-            }
-            
-            reset() {
-                this.x = PLAYER_START_X;
-                this.y = PLAYER_START_Y;
-                this.vx = 0;
-                this.vy = BASE_GRAVITY_SPEED;
-                this.state = 'falling';
-                this.mood = 'normal';
-                this.radius = PLAYER_RADIUS;
-            }
-            
-            jump() {
-                if (this.state === 'falling') {
-                    this.vy = PLAYER_JUMP_POWER;
-                }
-            }
-            
-            update(windForce, isGameOver, landing) {
-                if (isGameOver) {
-                    // ゲームオーバー時の位置固定
-                    if (this.state === 'landed') {
-                        this.y = landing.y - LANDING_Y_OFFSET;
-                        this.vx = 0;
-                    }
-                    if (this.state === 'water') {
-                        this.y = landing.y;
-                        this.vx = 0;
-                    }
-                    return;
-                }
-                
-                // 重力の回復
-                if (this.vy < BASE_GRAVITY_SPEED) {
-                    this.vy += GRAVITY_RECOVERY;
-                } else {
-                    this.vy = BASE_GRAVITY_SPEED;
-                }
-
-                // 風の影響を受ける
-                this.vx += windForce;
-                this.vx *= FRICTION;
-                this.x += this.vx;
-                this.y += this.vy;
-                
-                // 左右の境界チェック
-                if (this.x < PLAYER_BOUNDARY_MARGIN) { 
-                    this.x = PLAYER_BOUNDARY_MARGIN; 
-                    this.vx = 0; 
-                }
-                if (this.x > canvas.width - PLAYER_BOUNDARY_MARGIN) { 
-                    this.x = canvas.width - PLAYER_BOUNDARY_MARGIN; 
-                    this.vx = 0; 
-                }
-            }
-            
-            checkLanding(landing) {
-                // 海に落ちた場合
-                if (this.y >= landing.y) {
-                    this.state = 'water';
-                    this.y = landing.y;
-                    this.vx = 0; 
-                    this.vy = 0;
-                    return 'water';
-                }
-                
-                // 着陸判定
-                const groundLevel = landing.y - GROUND_LEVEL_OFFSET; 
-                if (this.y >= groundLevel) {
-                    const safeMargin = PLAYER_SAFE_MARGIN; 
-                    const isSafe = (this.x >= landing.start - safeMargin && this.x <= landing.end + safeMargin);
-                    if (isSafe) {
-                        this.state = 'landed';
-                        this.y = landing.y - LANDING_Y_OFFSET;
-                        this.vx = 0; 
-                        this.vy = 0;
-                        return 'landed';
-                    }
-                }
-                return null;
-            }
+        // Feet are the shared origin for drawing, landing and collision.
+        const W = 400, H = 600, SEA_Y = 550, GROUND_Y = 529;
+        const STEP = 1 / 60, COOLDOWN = 1.0;
+        const STAGES = [
+            {width:132,wind:8,birds:0,speed:0,label:'まずは島へ'},
+            {width:128,wind:18,birds:0,speed:0,label:'風を読もう'},
+            {width:124,wind:20,birds:1,speed:48,label:'カラスをよけよう'},
+            {width:120,wind:28,birds:1,speed:58,label:'風とカラス'},
+            {width:116,wind:30,birds:2,speed:52,label:'すき間を探そう'},
+            {width:112,wind:38,birds:2,speed:62,label:'ふわりで待とう'},
+            {width:108,wind:44,birds:2,speed:58,label:'進路を選ぼう'},
+            {width:104,wind:50,birds:3,speed:52,label:'横風に注意'},
+            {width:100,wind:57,birds:3,speed:56,label:'着地前に減速'},
+            {width:96,wind:65,birds:3,speed:60,label:'最後の着陸'}
+        ];
+        const player = {x:200,y:90,vx:0,vy:51,state:'falling',cooldown:0};
+        const landing = {start:134,end:266,y:GROUND_Y};
+        const wind = {natural:0};
+        let currentStage=1, status='ready', elapsed=0, resultDelay=0;
+        let failReason='', landingAccuracy=0, attempts=0, karasus=[];
+        let record={bestStage:0,bestAccuracy:0};
+        try {
+            const saved=JSON.parse(localStorage.getItem('parashoot.record.v2') || '{}');
+            if (Number.isInteger(saved.bestStage)) record.bestStage=Math.max(0,Math.min(10,saved.bestStage));
+            if (Number.isFinite(saved.bestAccuracy)) record.bestAccuracy=Math.max(0,Math.min(100,saved.bestAccuracy));
+        } catch (_) { /* Play remains available if storage is disabled. */ }
+        const overlay=document.getElementById('gameOverlay');
+        const modalTitle=document.getElementById('modalTitle');
+        const modalMsg=document.getElementById('modalMsg');
+        const modalBtn=document.getElementById('modalBtn');
+        const leftBtn=document.getElementById('leftBtn');
+        const rightBtn=document.getElementById('rightBtn');
+        const actionBtn=document.getElementById('actionBtn');
+        const keys=new Set(), pointers=new Map();
+        const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+        function direction() {
+            let left=keys.has('ArrowLeft'), right=keys.has('ArrowRight');
+            for (const v of pointers.values()) {left ||= v===-1;right ||= v===1;}
+            return Number(right)-Number(left);
         }
-        
-        // 風クラス
-        class Wind {
-            constructor() {
-                this.playerWind = 0; // プレイヤーが操作する風
-                this.naturalWind = 0; // 自然の風
-                this.targetNaturalWind = 0; // 自然の風の目標値
-                this.timer = 0;
-            }
-            
-            reset() {
-                this.playerWind = 0;
-                this.naturalWind = 0;
-                this.targetNaturalWind = 0;
-                this.timer = 0;
-            }
-            
-            setPlayerWind(value) {
-                this.playerWind = value;
-            }
-            
-            update(stage) {
-                this.timer++;
-                if (this.timer > WIND_CHANGE_INTERVAL) {
-                    this.timer = 0;
-                    const windStrength = WIND_BASE_STRENGTH + (stage - 1) * WIND_STAGE_INCREMENT;
-                    this.targetNaturalWind = (Math.random() - 0.5) * windStrength;
-                }
-                this.naturalWind += (this.targetNaturalWind - this.naturalWind) * WIND_SMOOTH_FACTOR;
-            }
-            
-            getTotalWind() {
-                return this.playerWind + this.naturalWind;
-            }
-            
-            getWindLevel() {
-                const windMag = Math.abs(this.getTotalWind());
-                let level = Math.floor((windMag / WIND_MAX) * 10);
-                if (level > 10) level = 10;
-                if (windMag > 0 && level === 0) level = 1;
-                if (windMag < WIND_THRESHOLD) level = 0;
-                return level;
-            }
+        function resetInputs() {
+            keys.clear();pointers.clear();
+            leftBtn.classList.remove('is-held');rightBtn.classList.remove('is-held');
         }
-        
-        // 雲クラス
-        class Cloud {
-            constructor() {
-                this.x = Math.random() * CANVAS_WIDTH;
-                this.y = Math.random() * CLOUD_SPAWN_Y_MAX;
-                this.size = CLOUD_SIZE_MIN + Math.random() * CLOUD_SIZE_RANGE;
-                this.speed = CLOUD_SPEED_MIN + Math.random() * CLOUD_SPEED_RANGE;
-            }
-            
-            update() {
-                this.x += this.speed;
-                if (this.x > canvas.width + this.size) {
-                    this.x = -this.size;
-                    this.y = Math.random() * CLOUD_SPAWN_Y_MAX;
-                }
-            }
-            
-            draw(ctx) {
-                ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
-                ctx.beginPath();
-                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
-                ctx.arc(this.x + this.size * 0.6, this.y, this.size * 0.8, 0, Math.PI * 2);
-                ctx.arc(this.x - this.size * 0.6, this.y, this.size * 0.8, 0, Math.PI * 2);
-                ctx.fill();
-            }
+        function inputFeedback() {
+            const d=direction();leftBtn.classList.toggle('is-held',d<0);rightBtn.classList.toggle('is-held',d>0);
         }
-        
-        // カラスクラス
-        class Karasu {
-            constructor() {
-                const startLeft = Math.random() < 0.5;
-                const speedBase = (1.5 + Math.random() * 2.0) * 0.2;
-                
-                this.x = startLeft ? -KARASU_SPAWN_OFFSET - Math.random() * KARASU_SPAWN_OFFSET : canvas.width + KARASU_SPAWN_OFFSET + Math.random() * KARASU_SPAWN_OFFSET;
-                this.y = KARASU_SPAWN_Y_MIN + Math.random() * KARASU_SPAWN_Y_RANGE;
-                this.vx = startLeft ? speedBase : -speedBase;
-                this.vyBase = Math.random() * 0.5;
-                this.vyFreq = 0.05 + Math.random() * 0.05;
-                this.timer = Math.random() * 100;
-                this.width = KARASU_WIDTH;
-                this.height = KARASU_HEIGHT;
-                this.motionType = Math.floor(Math.random() * 3);
-            }
-            
-            update() {
-                this.timer += 0.1;
-                this.x += this.vx;
-                
-                // 動きのパターン
-                if (this.motionType === 0) {
-                    this.y += Math.sin(this.timer) * 0.5;
-                } else if (this.motionType === 1) {
-                    this.y += Math.sin(this.timer * 0.5) * 2.0;
-                } else {
-                    this.y += Math.sin(this.timer * 3.0) * 1.5;
-                }
-
-                // 画面外に出たら反対側から再出現
-                if (this.vx > 0 && this.x > canvas.width + KARASU_SPAWN_OFFSET) {
-                    this.x = -KARASU_SPAWN_OFFSET;
-                    this.y = KARASU_SPAWN_Y_MIN + Math.random() * KARASU_SPAWN_Y_RANGE;
-                } else if (this.vx < 0 && this.x < -KARASU_SPAWN_OFFSET) {
-                    this.x = canvas.width + KARASU_SPAWN_OFFSET;
-                    this.y = KARASU_SPAWN_Y_MIN + Math.random() * KARASU_SPAWN_Y_RANGE;
-                }
-            }
-            
-            checkCollision(player) {
-                const kCenterX = this.x + this.width / 2;
-                const kCenterY = this.y + this.height / 2;
-                const dx = player.x - kCenterX;
-                const dy = player.y - kCenterY;
-                const dist = Math.sqrt(dx * dx + dy * dy);
-                return dist < KARASU_COLLISION_DISTANCE;
-            }
-            
-            draw(ctx, imgKarasu, karasuLoaded) {
-                if (karasuLoaded) {
-                    ctx.save();
-                    ctx.translate(this.x + this.width/2, this.y + this.height/2);
-                    if (this.vx < 0) {
-                        ctx.scale(-1, 1);
-                    }
-                    ctx.drawImage(imgKarasu, -this.width/2, -this.height/2, this.width, this.height);
-                    ctx.restore();
-                } else {
-                    ctx.fillStyle = 'black';
-                    ctx.font = '60px Arial';
-                    ctx.fillText('🦅', this.x, this.y + 40);
-                }
-            }
+        function showOverlay(title,message,button,callback) {
+            modalTitle.textContent=title;modalTitle.style.color='#234';
+            modalMsg.textContent=message;modalBtn.textContent=button;
+            modalBtn.className='modal-btn';modalBtn.onclick=callback;
+            overlay.style.display='flex';resetInputs();
         }
-        
-        // 着陸エリアクラス
-        class Landing {
-            constructor() {
-                this.y = LANDING_Y;
-                this.start = 140;
-                this.end = 260;
-            }
-            
-            initForStage(stage) {
-                const reduction = (stage - 1) * LANDING_WIDTH_REDUCTION;
-                const newWidth = Math.max(LANDING_MIN_WIDTH, LANDING_BASE_WIDTH - reduction);
-                this.start = LANDING_CENTER_X - newWidth / 2;
-                this.end = LANDING_CENTER_X + newWidth / 2;
-            }
-        }
-        
-        // --- ゲーム変数 ---
-        
-        function resizeCanvas() {
-            // ゲームコンテナのサイズに合わせてキャンバスサイズを調整
-            const container = document.querySelector('.game-container');
-            const aspect = CANVAS_ASPECT;
-            
-            // コンテナの幅と高さから最適なサイズを計算
-            let w = container.clientWidth;
-            let h = container.clientHeight;
-            
-            if (w / h > aspect) {
-                // 横長すぎる場合、高さに合わせる
-                w = h * aspect;
-            } else {
-                // 縦長すぎる場合、幅に合わせる
-                h = w / aspect;
-            }
-            
-            canvas.style.width = w + 'px';
-            canvas.style.height = h + 'px';
-        }
-        window.addEventListener('resize', resizeCanvas);
-        // 初期化時にも呼ぶ（DOM描画待ち）
-        setTimeout(resizeCanvas, RESIZE_DELAY);
-        
-        let currentStage = 1;
-        let bestStage = 0;
-        let isGameOver = false;
-
-        // クラスインスタンスの作成
-        const player = new Player();
-        const wind = new Wind();
-        const landing = new Landing();
-        let clouds = [];
-        let karasus = [];
-        
-        function initClouds() {
-            clouds = [];
-            for (let i = 0; i < CLOUD_COUNT; i++) {
-                clouds.push(new Cloud());
-            }
-        }
-
-        function initKarasus(stage) {
-            karasus = [];
-            if (stage < KARASU_SPAWN_STAGE) return; 
-
-            const count = (stage - 2) * 2;
-            for (let i = 0; i < count; i++) {
-                karasus.push(new Karasu());
-            }
-        }
-        
-        initClouds();
-        
-        const overlay = document.getElementById('gameOverlay');
-        const modalTitle = document.getElementById('modalTitle');
-        const modalMsg = document.getElementById('modalMsg');
-        const modalBtn = document.getElementById('modalBtn');
-
-        function hideOverlay() {
-            overlay.style.display = 'none';
-        }
-
-        function showResult(type) {
-            overlay.style.display = 'flex';
-            modalBtn.className = 'modal-btn';
-
-            if (type === 'success' && currentStage >= MAX_STAGE) {
-                type = 'gameclear';
-            }
-
-            if (type === 'success') {
-                playSE('success'); 
-                modalTitle.textContent = `ステージ ${currentStage} クリア！🎉`;
-                modalTitle.style.color = '#2ECC71';
-                modalMsg.textContent = 'お見事です！\n次のステージへ進みますか？';
-                
-                modalBtn.textContent = '次のステージへ';
-                modalBtn.onclick = () => {
-                    hideOverlay();
-                    initStage(currentStage + 1);
-                    gameLoop();
-                };
-            } else if (type === 'gameclear') {
-                playSE('success'); 
-                modalTitle.textContent = `全ステージクリア！🎊`;
-                modalTitle.style.color = '#F1C40F';
-                modalMsg.textContent = 'あなたは最高のパイロットです！\n最初から遊びますか？';
-                
-                modalBtn.textContent = 'はじめから';
-                modalBtn.onclick = () => {
-                    hideOverlay();
-                    initStage(1);
-                    gameLoop();
-                };
-            } else {
-                playSE('hit'); 
-                modalTitle.textContent = `失敗... 😱`;
-                modalTitle.style.color = '#E74C3C';
-                modalMsg.textContent = '衝突してしまいました...\nもう一度挑戦しますか？';
-                
-                modalBtn.textContent = 'リトライ';
-                modalBtn.classList.add('btn-retry');
-                modalBtn.onclick = () => {
-                    hideOverlay();
-                    initStage(currentStage);
-                    gameLoop();
-                };
-            }
-        }
-
         function initStage(stage) {
-            currentStage = stage;
-            document.getElementById('stage').textContent = stage;
-            hideOverlay();
-            
-            // プレイヤーと風をリセット
-            player.reset();
-            wind.reset();
-            
-            // 着陸エリアを初期化
-            landing.initForStage(stage);
-            
-            isGameOver = false;
-            
-            initClouds();
-            initKarasus(stage); 
-            startBgm(); 
-            resizeCanvas(); // リトライ時もサイズ確認
+            currentStage=clamp(stage,1,10);const cfg=STAGES[currentStage-1];
+            landing.start=200-cfg.width/2;landing.end=200+cfg.width/2;
+            Object.assign(player,{x:200,y:90,vx:0,vy:51,state:'falling',cooldown:0});
+            wind.natural=0;elapsed=0;resultDelay=0;failReason='';status='running';attempts++;
+            karasus=Array.from({length:cfg.birds},(_,i)=>({
+                x:-100,y:170+i*85,width:72,height:54,
+                delay:1.2+i*1.4,sign:i%2===0?1:-1,index:i
+            }));
+            document.getElementById('stage').textContent=currentStage;
+            overlay.style.display='none';resetInputs();startBgm();resizeCanvas();
         }
-        
-        // drawCloud関数は削除（Cloudクラスのdrawメソッドを使用）
-        
-        function drawSea() {
-            ctx.fillStyle = '#1E90FF';
-            ctx.fillRect(0, landing.y, canvas.width, canvas.height - landing.y);
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
-            ctx.lineWidth = 2;
-            for (let i = 0; i < 3; i++) {
-                ctx.beginPath();
-                for (let x = 0; x <= canvas.width; x += 20) {
-                    const y = landing.y + 10 + i * 15 + Math.sin(x * 0.05 + Date.now() * 0.003) * 5;
-                    ctx.lineTo(x, y);
-                }
-                ctx.stroke();
-            }
+        function doAction() {
+            if(status!=='running'||player.cooldown>0)return;
+            player.vy=-85;player.cooldown=COOLDOWN;playSE('float');startBgm();
         }
-        
-        function drawLanding() {
-            const width = landing.end - landing.start;
-            const centerX = (landing.start + landing.end) / 2;
-            const islandHeight = 30;
-
-            ctx.fillStyle = '#E5C687';
-            ctx.beginPath();
-            ctx.ellipse(centerX, landing.y, width / 2 + 10, islandHeight, 0, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.strokeStyle = '#D4B06F';
-            ctx.lineWidth = 2;
-            ctx.stroke();
-
-            ctx.fillStyle = '#2ECC71';
-            ctx.beginPath();
-            ctx.ellipse(centerX, landing.y - 2, width / 2, islandHeight / 1.5, 0, Math.PI, 0); 
-            ctx.fill();
-
-            if (width > 30) {
-                const treeX = centerX + width / 4;
-                const treeY = landing.y - 5;
-                ctx.strokeStyle = '#8D6E63';
-                ctx.lineWidth = 4;
-                ctx.beginPath();
-                ctx.moveTo(treeX, treeY);
-                ctx.quadraticCurveTo(treeX + 5, treeY - 15, treeX - 5, treeY - 30);
-                ctx.stroke();
-
-                ctx.fillStyle = '#228B22';
-                for(let i=0; i<3; i++) {
-                    ctx.beginPath();
-                    const angle = (i * 120) * Math.PI / 180;
-                    const lx = treeX - 5 + Math.cos(angle) * 15;
-                    const ly = treeY - 30 + Math.sin(angle) * 10;
-                    ctx.ellipse(lx, ly, 8, 4, angle, 0, Math.PI * 2);
-                    ctx.fill();
-                }
-            }
+        function finish(reason) {
+            if(status!=='running')return;
+            status='result';resultDelay=.65;failReason=reason;resetInputs();
+            player.vx=0;player.vy=0;
+            if(reason==='landed') {
+                player.state='landed';player.y=GROUND_Y;
+                landingAccuracy=Math.round(100*clamp(1-Math.abs(player.x-200)/(STAGES[currentStage-1].width/2-8),0,1));
+                record.bestStage=Math.max(record.bestStage,currentStage);
+                record.bestAccuracy=Math.max(record.bestAccuracy,landingAccuracy);
+                try {localStorage.setItem('parashoot.record.v2',JSON.stringify(record));} catch (_) {}
+                playSE('success');
+            } else {player.state=reason==='water'?'water':'hit';playSE('hit');}
         }
-        
-        function drawSharks() {
-            const baseYPos = landing.y - SHARK_Y_OFFSET;
-            const sharkFloatAmount = Math.sin(Date.now() / SHARK_FLOAT_PERIOD) * SHARK_FLOAT_AMPLITUDE;
-            const yPos = baseYPos + sharkFloatAmount;
-            const useImage = sharkLoaded;
-
-            const leftSharkCenterX = landing.start / 2; 
-            const leftSharkDrawX = leftSharkCenterX - (SHARK_WIDTH / 2);
-
-            if (useImage) {
-                ctx.drawImage(imgShark, leftSharkDrawX, yPos, SHARK_WIDTH, SHARK_HEIGHT);
+        function showResult() {
+            if(failReason==='landed') {
+                const clear=currentStage===10;
+                showOverlay(clear?'全10ステージクリア！':'着地成功！',
+                    `中央への近さ：${landingAccuracy}点\n挑戦回数：${attempts}回\n最高の着地：${record.bestAccuracy}点`,
+                    clear?'もう一度はじめる':'次のステージへ',()=>{
+                        if(clear)attempts=0;initStage(clear?1:currentStage+1);
+                    });
             } else {
-                ctx.font = '200px Arial';
-                ctx.fillText('🦈', leftSharkCenterX - 100, yPos + 150);
-            }
-            
-            const rightSharkCenterX = (landing.end + canvas.width) / 2;
-            
-            if (useImage) {
-                ctx.save();
-                ctx.translate(rightSharkCenterX, yPos);
-                ctx.scale(-1, 1);
-                ctx.drawImage(imgShark, -SHARK_WIDTH / 2, 0, SHARK_WIDTH, SHARK_HEIGHT);
-                ctx.restore();
-            } else {
-                ctx.font = '200px Arial';
-                ctx.fillText('🦈', rightSharkCenterX - 100, yPos + 150);
+                const water=failReason==='water';
+                showOverlay(water?'海に落ちちゃった！':'カラスに接触！',
+                    water?'島の緑の目印へ足元を合わせよう。\n着地前に逆方向の風で減速してね。':'鳥の胴体と翼を避けよう。\nAでふわりと浮いて通過を待てるよ。',
+                    '同じステージに再挑戦',()=>initStage(currentStage));
+                modalBtn.classList.add('btn-retry');
             }
         }
-        
-        function updateAndDrawKarasus() {
-            karasus.forEach(karasu => {
-                if (!isGameOver) {
-                    karasu.update();
-                    
-                    // 衝突判定
-                    if (karasu.checkCollision(player)) {
-                        isGameOver = true;
-                        player.state = 'falling'; 
-                        setTimeout(() => { showResult('fail'); }, RESULT_DELAY);
-                    }
-                }
-                
-                // 描画
-                karasu.draw(ctx, imgKarasu, karasuLoaded);
+        function pauseGame() {
+            resetInputs();
+            if(status!=='running')return;
+            status='paused';
+            showOverlay('ひと休み中','準備できたら再開してね。','再開する',()=>{
+                overlay.style.display='none';resetInputs();status='running';lastTime=null;startBgm();
             });
         }
-
-        function drawPlayer() {
-            ctx.save();
-            ctx.translate(player.x, player.y);
-            const size = PLAYER_SIZE;
-            
-            if (player.state === 'falling') {
-                const sway = Math.sin(Date.now() / 300) * 0.05;
-                ctx.rotate(sway);
-
-                const isWindy = Math.abs(wind.getTotalWind()) > WIND_WINDY_THRESHOLD;
-                const isNearGround = player.y > PLAYER_NEAR_GROUND_Y;
-                const safeMargin = PLAYER_PANIC_MARGIN; 
-                const isSafe = player.x >= landing.start - safeMargin && player.x <= landing.end + safeMargin;
-                
-                let currentImg = imgNormal;
-                if (isWindy || (isNearGround && !isSafe)) {
-                    currentImg = imgPanic; 
-                    const panicShake = Math.sin(Date.now() / 50) * 0.05;
-                    ctx.rotate(panicShake);
-                }
-                ctx.drawImage(currentImg, -size/2, -size/2 - 20, size, size);
-
-            } else if (player.state === 'water') {
-                const bob = Math.sin(Date.now() / 200) * 3;
-                ctx.translate(0, bob);
-                ctx.drawImage(imgWater, -size/2, -size/2 + 20, size, size);
-
-            } else if (player.state === 'landed') {
-                ctx.drawImage(imgLanded, -size/2, -size/2 + 10, size, size);
+        // Small ellipse proxies follow the visible body and lower canopy.
+        function birdCollision(b) {
+            const pc=[{x:player.x,y:player.y-12,rx:9,ry:11},
+                      {x:player.x,y:player.y-64,rx:26,ry:12}];
+            const bc=[{x:b.x+(b.sign<0?32:40),y:b.y+36,rx:17,ry:8},
+                      {x:b.x+18,y:b.y+17,rx:9,ry:13},
+                      {x:b.x+54,y:b.y+17,rx:9,ry:13}];
+            return pc.some(p=>bc.some(q=>((p.x-q.x)/(p.rx+q.rx))**2+((p.y-q.y)/(p.ry+q.ry))**2<1));
+        }
+        function step(dt) {
+            if(status==='result') {
+                if(resultDelay>0) {resultDelay-=dt;if(resultDelay<=0)showResult();}
+                return;
             }
-            
+            if(status!=='running')return;
+            elapsed+=dt;const cfg=STAGES[currentStage-1];
+            const gust=(Math.sin(elapsed*.8+currentStage*.5)+.35*Math.sin(elapsed*1.7))/1.35;
+            wind.natural=gust*cfg.wind;
+            player.cooldown=Math.max(0,player.cooldown-dt);
+            player.vy=Math.min(51,player.vy+180*dt);
+            player.vx+=(direction()*420+wind.natural)*dt;
+            player.vx*=Math.exp(-4*dt);player.vx=clamp(player.vx,-130,130);
+            player.x+=player.vx*dt;
+            if(player.x<30||player.x>370){player.x=clamp(player.x,30,370);player.vx=0;}
+            const previousY=player.y;player.y+=player.vy*dt;
+            if(player.y<85){player.y=85;player.vy=Math.max(0,player.vy);}
+            for(const b of karasus) {
+                const t=elapsed-b.delay;
+                if(t<0)continue;
+                const pos=(t*cfg.speed)%(W+180);
+                b.x=b.sign>0?-90+pos:W+18-pos;
+                b.y=170+b.index*85+Math.sin(t*1.8+b.index)*12;
+                if(birdCollision(b)){finish('bird');return;}
+            }
+            // Land on downward crossing only. Visible feet stop at the grass top.
+            if(player.vy>=0&&previousY<=GROUND_Y&&player.y>=GROUND_Y&&
+               player.x>=landing.start+8&&player.x<=landing.end-8) {
+                finish('landed');return;
+            }
+            if(player.y>=SEA_Y){player.y=SEA_Y;finish('water');}
+        }
+        function resizeCanvas() {
+            const c=document.querySelector('.game-container');
+            const h=Math.max(1,Math.min(c.clientHeight,c.clientWidth*H/W));
+            canvas.style.width=h*W/H+'px';canvas.style.height=h+'px';
+        }
+        function drawIsland() {
+            const width=landing.end-landing.start;
+            ctx.fillStyle='#bb8a4d';ctx.beginPath();
+            ctx.ellipse(200,SEA_Y+5,width/2+12,26,0,0,Math.PI*2);ctx.fill();
+            ctx.fillStyle='#2b9f58';ctx.fillRect(landing.start,GROUND_Y,width,21);
+            ctx.fillStyle='#9aef7a';ctx.fillRect(landing.start,GROUND_Y,width,5);
+            ctx.strokeStyle='#fff4b0';ctx.lineWidth=3;ctx.beginPath();
+            ctx.moveTo(landing.start+8,GROUND_Y);ctx.lineTo(landing.end-8,GROUND_Y);ctx.stroke();
+            ctx.fillStyle='#fff4b0';ctx.font='bold 12px sans-serif';ctx.textAlign='center';
+            ctx.fillText('着地点',200,GROUND_Y+16);
+            ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.beginPath();
+            ctx.moveTo(200,GROUND_Y-18);ctx.lineTo(200,GROUND_Y-4);ctx.stroke();
+            ctx.fillStyle='#ffca45';ctx.fillRect(201,GROUND_Y-18,12,7);
+        }
+        function drawSharks() {
+            for(const x of [40,360]) {
+                if(sharkLoaded) {
+                    ctx.save();ctx.translate(x,SEA_Y+18);if(x>200)ctx.scale(-1,1);
+                    ctx.drawImage(imgShark,350,180,340,360,-30,-10,60,64);ctx.restore();
+                } else {ctx.font='34px sans-serif';ctx.textAlign='center';ctx.fillText('🦈',x,SEA_Y+40);}
+            }
+        }
+        function drawPlayer() {
+            ctx.save();ctx.translate(player.x,player.y);
+            if(player.state==='water') {
+                if(imgWater.complete&&imgWater.naturalWidth)ctx.drawImage(imgWater,-50,-76,100,100);
+                ctx.strokeStyle='#e3faff';ctx.lineWidth=3;ctx.beginPath();ctx.ellipse(0,1,22,4,0,0,Math.PI*2);ctx.stroke();
+            } else {
+                let image=imgNormal;
+                if(player.state==='landed')image=imgLanded;
+                else if(player.state==='hit'||Math.abs(wind.natural)>35)image=imgPanic;
+                if(image.complete&&image.naturalWidth)ctx.drawImage(image,-50,-88,100,100);
+                if(player.state==='hit') {
+                    ctx.strokeStyle='#ee3344';ctx.lineWidth=3;ctx.beginPath();ctx.arc(0,-30,35,0,Math.PI*2);ctx.stroke();
+                }
+            }
             ctx.restore();
         }
-        
-        function updateWindIndicator() {
-            const windIndicator = document.getElementById('windIndicator');
-            const totalWind = wind.getTotalWind();
-            const level = wind.getWindLevel();
-
-            let text = "";
-            let color = "#2C3E50";
-
-            if (level === 0) {
-                text = "風: 無風 (Lv.0)";
-            } else {
-                const arrow = totalWind < 0 ? "◀" : "▶";
-                const bars = arrow.repeat(level);
-                if (totalWind < 0) {
-                    text = `風: <span class="wind-bar">${bars}</span> Lv.${level}`;
-                    color = "#3498DB";
-                } else {
-                    text = `風: Lv.${level} <span class="wind-bar">${bars}</span>`;
-                    color = "#E67E22";
-                }
-            }
-            windIndicator.innerHTML = text;
-            windIndicator.style.color = color;
-        }
-        
-        // Aボタンアクション
-        function doAction() {
-            if (!isGameOver && player.state === 'falling') {
-                player.jump();
-                playSE('float'); 
-                startBgm();
-            }
-        }
-
-        // --- ゲームループの更新処理（分割） ---
-        
-        // 雲の更新と描画
-        function updateClouds() {
-            clouds.forEach(cloud => {
-                cloud.update();
-                cloud.draw(ctx);
-            });
-        }
-        
-        // 風の更新
-        function updateWindSystem() {
-            if (isGameOver) return;
-            wind.update(currentStage);
-        }
-        
-        // プレイヤーの更新（位置、速度、境界チェック）
-        function updatePlayer() {
-            const windForce = wind.getTotalWind();
-            player.update(windForce, isGameOver, landing);
-        }
-        
-        // 着陸判定
-        function checkLanding() {
-            if (isGameOver) return;
-            
-            const result = player.checkLanding(landing);
-            if (result === 'water') {
-                isGameOver = true;
-                setTimeout(() => { showResult('fail'); }, RESULT_DELAY);
-            } else if (result === 'landed') {
-                isGameOver = true;
-                if (currentStage > bestStage) {
-                    bestStage = currentStage;
-                    document.getElementById('best').textContent = bestStage;
-                }
-                setTimeout(() => { showResult('success'); }, RESULT_DELAY);
-            }
-        }
-        
-        // 描画処理の集約
         function render() {
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-            
-            // 背景要素の描画
-            updateClouds();
-            drawSea();
-            drawLanding();
-            
-            // サメの描画（エラーハンドリング付き）
-            try {
-                drawSharks();
-            } catch (e) {
-                console.error("Shark draw failed", e);
+            ctx.clearRect(0,0,W,H);
+            ctx.fillStyle='rgba(255,255,255,.75)';
+            for(let i=0;i<5;i++) {
+                ctx.beginPath();ctx.ellipse((i*100+elapsed*7)%(W+80)-40,80+i*70,28,10,0,0,Math.PI*2);ctx.fill();
             }
-            
-            // カラスの更新と描画
-            updateAndDrawKarasus();
-            
-            // プレイヤーの描画
+            ctx.fillStyle='#188bcc';ctx.fillRect(0,SEA_Y,W,H-SEA_Y);
+            ctx.strokeStyle='#97e5ff';ctx.lineWidth=2;
+            for(let i=0;i<3;i++) {
+                ctx.beginPath();for(let x=0;x<=W;x+=10)ctx.lineTo(x,SEA_Y+12+i*15+Math.sin(x*.04+elapsed*3)*3);ctx.stroke();
+            }
+            drawSharks();drawIsland();
+            for(const b of karasus) {
+                if(elapsed<b.delay)continue;
+                if(karasuLoaded) {
+                    ctx.save();ctx.translate(b.x+36,b.y+27);if(b.sign<0)ctx.scale(-1,1);
+                    // Source sprites have wide transparent margins: crop to visible artwork.
+                    ctx.drawImage(imgKarasu,360,150,390,290,-36,-27,72,54);ctx.restore();
+                } else {ctx.font='42px sans-serif';ctx.textAlign='center';ctx.fillText('🦅',b.x+36,b.y+42);}
+            }
             drawPlayer();
-            
-            // UI更新
-            updateWindIndicator();
+            const level=Math.round(Math.abs(wind.natural)/8);
+            document.getElementById('windIndicator').textContent=level===0?'自然風：ほぼ無風':`自然風：${wind.natural<0?'◀':'▶'} ${level} ｜ ${wind.natural<0?'左':'右'}へ流される`;
+            document.getElementById('flightInfo').textContent=`${STAGES[currentStage-1].label} ｜ A：${player.cooldown>0?player.cooldown.toFixed(1)+'秒で回復':'ふわり OK'} ｜ 最高着地 ${record.bestAccuracy}点`;
+            document.getElementById('best').textContent=record.bestStage;
+            actionBtn.disabled=status!=='running'||player.cooldown>0;
         }
-        
-        // メインゲームループ
-        function gameLoop() {
-            // 更新処理
-            updateWindSystem();
-            updatePlayer();
-            checkLanding();
-            
-            // 描画処理
-            render();
-            
-            requestAnimationFrame(gameLoop);
+        function bindDirection(button,value) {
+            button.addEventListener('pointerdown',e=>{
+                e.preventDefault();if(status!=='running')return;
+                button.setPointerCapture(e.pointerId);pointers.set(e.pointerId,value);inputFeedback();startBgm();
+            });
+            const release=e=>{pointers.delete(e.pointerId);inputFeedback();};
+            button.addEventListener('pointerup',release);
+            button.addEventListener('pointercancel',release);
+            button.addEventListener('lostpointercapture',release);
         }
-        
-        const leftBtn = document.getElementById('leftBtn');
-        const rightBtn = document.getElementById('rightBtn');
-        const actionBtn = document.getElementById('actionBtn');
-        
-        const setWind = (val) => { 
-            if (!isGameOver) wind.setPlayerWind(val);
-            startBgm(); 
-        };
-        
-        // タッチイベントの重複登録を防ぐ
-        function addBtnEvents(btn, val) {
-            btn.addEventListener('touchstart', (e) => { 
-                e.preventDefault(); 
-                setWind(val); 
-            }, { passive: false });
-            
-            btn.addEventListener('touchend', (e) => { 
-                e.preventDefault(); 
-                setWind(0); 
-            }, { passive: false });
+        bindDirection(leftBtn,-1);bindDirection(rightBtn,1);
+        actionBtn.addEventListener('pointerdown',e=>{e.preventDefault();doAction();});
+        window.addEventListener('keydown',e=>{
+            if(!['ArrowLeft','ArrowRight','Space','Escape'].includes(e.code))return;
+            if(e.target instanceof HTMLElement&&e.target.closest('#gameOverlay'))return;
+            e.preventDefault();
+            if(e.code==='Escape'){pauseGame();return;}
+            if(status!=='running')return;
+            if(e.code==='Space'){if(!e.repeat)doAction();}
+            else {keys.add(e.code);inputFeedback();startBgm();}
+        });
+        window.addEventListener('keyup',e=>{keys.delete(e.code);inputFeedback();});
+        window.addEventListener('blur',pauseGame);
+        document.addEventListener('visibilitychange',()=>{if(document.hidden)pauseGame();});
+        window.addEventListener('resize',resizeCanvas);
+        // A single RAF chain for the lifetime of the page; retries only reset state.
+        let lastTime=null, accumulator=0;
+        function gameLoop(time) {
+            const dt=lastTime===null?0:Math.min(.1,(time-lastTime)/1000);lastTime=time;
+            if(status==='running'||status==='result') {
+                accumulator+=dt;
+                while(accumulator>=STEP){step(STEP);accumulator-=STEP;}
+            } else accumulator=0;
+            render();requestAnimationFrame(gameLoop);
+        }
+        resizeCanvas();
+        showOverlay('パラシュート・ボーヤ',
+            '左右：風を起こして移動\nA／スペース：ふわりと浮く（1秒で回復）\nカラスを避け、島の目印へ足元を合わせよう！\n逆方向を押すと減速できるよ。',
+            'ステージ1をはじめる',()=>initStage(1));
+        requestAnimationFrame(gameLoop);
 
-            // PC用マウス操作
-            btn.addEventListener('mousedown', () => setWind(val));
-            btn.addEventListener('mouseup', () => setWind(0));
-            btn.addEventListener('mouseleave', () => setWind(0));
-        }
-        
-        addBtnEvents(leftBtn, WIND_STRENGTH_LEFT);
-        addBtnEvents(rightBtn, WIND_STRENGTH_RIGHT);
-
-        // Aボタンイベント
-        actionBtn.addEventListener('touchstart', (e) => { 
-            e.preventDefault(); 
-            doAction(); 
-        }, { passive: false });
-        
-        actionBtn.addEventListener('mousedown', (e) => { 
-            e.preventDefault(); 
-            doAction(); 
-        });
-        
-        window.addEventListener('keydown', (e) => {
-            if (!isGameOver) {
-                if (e.key === 'ArrowLeft') { wind.setPlayerWind(WIND_STRENGTH_LEFT); startBgm(); }
-                if (e.key === 'ArrowRight') { wind.setPlayerWind(WIND_STRENGTH_RIGHT); startBgm(); }
-                if (e.code === 'Space') { doAction(); } 
-            }
-        });
-        
-        window.addEventListener('keyup', (e) => {
-            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') wind.setPlayerWind(0);
-        });
-        
-        initStage(1);
-        gameLoop();
     </script>
 </body>
 </html>
