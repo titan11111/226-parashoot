@@ -256,6 +256,21 @@
             .controller-area button {pointer-events:auto;width:52px;height:52px}
             .d-pad {gap:5px}
         }
+
+        :root {--ink:#164758;--foam:#e8fbf8;--gold:#dfb96d;--deep:#07536d}
+        body {background:radial-gradient(ellipse at 75% 0%,#d8f3ee 0%,#9ed3dc 46%,#509db6 100%);color:var(--ink)}
+        h1 {color:var(--ink);font-weight:850;letter-spacing:.02em;text-shadow:0 1px 0 #fff8}
+        .score-item {background:#eaf8f2d9;border:1px solid #ffffffe0;box-shadow:0 2px 8px #13455812;color:var(--ink)}
+        .game-container {border-radius:16px;box-shadow:0 10px 30px #16475830,0 1px 0 #fff9}
+        #gameCanvas {border:1px solid #497c86;border-radius:14px;background:#8dceda}
+        #gameOverlay {background:rgba(7,34,48,.42);border-radius:14px}
+        .modal-content {background:linear-gradient(150deg,#fffef7,#eef9f3);border:1px solid #fff9;box-shadow:0 12px 35px #092f4750}
+        .modal-msg {color:#46616a}
+        .modal-btn {background:linear-gradient(#238a87,#126b75);box-shadow:0 3px 0 #0b4c59}
+        .btn-retry {background:linear-gradient(#d7734f,#b95a39);box-shadow:0 3px 0 #874129}
+        button.control-btn {background:linear-gradient(#478e9f,#25667d);box-shadow:0 4px 0 #16475c;border:1px solid #cae9e866}
+        #actionBtn {background:radial-gradient(circle at 30% 25%,#e7c689,#bb874d);border-color:#f9f5df}
+        .wind-indicator,.flight-info {color:var(--ink)}
     </style>
 </head>
 <body>
@@ -551,7 +566,7 @@
             currentStage=clamp(stage,1,10);const cfg=STAGES[currentStage-1];
             landing.start=200-cfg.width/2;landing.end=200+cfg.width/2;
             Object.assign(player,{x:200,y:90,vx:0,vy:51,state:'falling',cooldown:0});
-            wind.natural=0;elapsed=0;resultDelay=0;failReason='';status='running';attempts++;
+            resetShark();wind.natural=0;elapsed=0;resultDelay=0;failReason='';status='running';attempts++;
             karasus=Array.from({length:cfg.birds},(_,i)=>({
                 x:-100,y:170+i*85,width:72,height:54,
                 delay:1.2+i*1.4,sign:i%2===0?1:-1,index:i
@@ -565,7 +580,9 @@
         }
         function finish(reason) {
             if(status!=='running')return;
-            status='result';resultDelay=.65;failReason=reason;resetInputs();
+            status='result';resultDelay=reason==='water'?2.35:.65;failReason=reason;resetInputs();
+            if(reason==='water'){if(shark.mode!=='breach'||shark.time>.65)beginBreach();}
+            else {shark.mode='idle';shark.time=0;splash.length=0;}
             player.vx=0;player.vy=0;
             if(reason==='landed') {
                 player.state='landed';player.y=GROUND_Y;
@@ -586,8 +603,8 @@
                     });
             } else {
                 const water=failReason==='water';
-                showOverlay(water?'海に落ちちゃった！':'カラスに接触！',
-                    water?'島の緑の目印へ足元を合わせよう。\n着地前に逆方向の風で減速してね。':'鳥の胴体と翼を避けよう。\nAでふわりと浮いて通過を待てるよ。',
+                showOverlay(water?(shark.mega?'メガロドンにガブッ！':'海のサメにガブッ！'):'カラスに接触！',
+                    water?'海面に近づくとサメが来るよ。\n島の目印へ足元を合わせよう！\n逆方向の風で早めに減速。':'カラスを避けよう。\nAで浮いて通過を待てるよ。',
                     '同じステージに再挑戦',()=>initStage(currentStage));
                 modalBtn.classList.add('btn-retry');
             }
@@ -610,6 +627,7 @@
             return pc.some(p=>bc.some(q=>((p.x-q.x)/(p.rx+q.rx))**2+((p.y-q.y)/(p.ry+q.ry))**2<1));
         }
         function step(dt) {
+            if(status!=='paused')updateShark(dt);
             if(status==='result') {
                 if(resultDelay>0) {resultDelay-=dt;if(resultDelay<=0)showResult();}
                 return;
@@ -646,33 +664,217 @@
             const h=Math.max(1,Math.min(c.clientHeight,c.clientWidth*H/W));
             canvas.style.width=h*W/H+'px';canvas.style.height=h+'px';
         }
-        function drawIsland() {
-            const width=landing.end-landing.start;
-            ctx.fillStyle='#bb8a4d';ctx.beginPath();
-            ctx.ellipse(200,SEA_Y+5,width/2+12,26,0,0,Math.PI*2);ctx.fill();
-            ctx.fillStyle='#2b9f58';ctx.fillRect(landing.start,GROUND_Y,width,21);
-            ctx.fillStyle='#9aef7a';ctx.fillRect(landing.start,GROUND_Y,width,5);
-            ctx.strokeStyle='#fff4b0';ctx.lineWidth=3;ctx.beginPath();
-            ctx.moveTo(landing.start+8,GROUND_Y);ctx.lineTo(landing.end-8,GROUND_Y);ctx.stroke();
-            ctx.fillStyle='#fff4b0';ctx.font='bold 12px sans-serif';ctx.textAlign='center';
-            ctx.fillText('着地点',200,GROUND_Y+16);
-            ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.beginPath();
-            ctx.moveTo(200,GROUND_Y-18);ctx.lineTo(200,GROUND_Y-4);ctx.stroke();
-            ctx.fillStyle='#ffca45';ctx.fillRect(201,GROUND_Y-18,12,7);
+        // Tropical scene atlas: cloud / island / shark-open / shark-closed.
+        const tropicalAtlas=new Image(), megalodonAtlas=new Image();
+        tropicalAtlas.src='assets/tropical-atlas.webp';
+        megalodonAtlas.src='assets/megalodon.webp';
+        let sceneTime=0;
+        const reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const shark={mode:'idle',time:0,x:60,targetX:60,mega:false,snapped:false};
+        const splash=[];
+        function imageReady(img){return img.complete&&img.naturalWidth>0;}
+        function resetShark(){Object.assign(shark,{mode:'idle',time:0,x:60,targetX:60,mega:currentStage>=7,snapped:false});splash.length=0;}
+        function beginBreach(){
+            Object.assign(shark,{mode:'breach',time:0,x:player.x,targetX:player.x,snapped:false});
+            emitSplash(shark.x,SEA_Y,shark.mega?28:16);
         }
-        function drawSharks() {
-            for(const x of [40,360]) {
-                if(sharkLoaded) {
-                    ctx.save();ctx.translate(x,SEA_Y+18);if(x>200)ctx.scale(-1,1);
-                    ctx.drawImage(imgShark,350,180,340,360,-30,-10,60,64);ctx.restore();
-                } else {ctx.font='34px sans-serif';ctx.textAlign='center';ctx.fillText('🦈',x,SEA_Y+40);}
+        function emitSplash(x,y,count){
+            for(let i=0;i<count;i++){
+                const angle=Math.PI+(i+.5)/count*Math.PI;
+                const speed=35+(i*37%100);
+                splash.push({x,y,vx:Math.cos(angle)*speed,vy:Math.sin(angle)*speed-30,life:.5+(i%5)*.12,max:1});
             }
         }
+        function sharkPose(){
+            const progress=clamp(shark.time/1.65,0,1);
+            const rise=Math.sin(progress*Math.PI)*(shark.mega?190:150);
+            const size=shark.mega?250:175;
+            const top=SEA_Y+(shark.mega?85:65)-rise;
+            return {top,size,mouthX:size*(shark.mega?.18:.25),mouthY:top+size*(shark.mega?.30:.25)};
+        }
+        function updateShark(dt){
+            for(let i=splash.length-1;i>=0;i--){
+                const p=splash[i];p.life-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=240*dt;
+                if(p.life<=0)splash.splice(i,1);
+            }
+            if(status==='running'){
+                const offIsland=player.x<landing.start+8||player.x>landing.end-8;
+                if(offIsland&&player.y>455){
+                    if(shark.mode==='idle'){shark.mode='stalk';shark.time=0;}
+                    if(shark.mode==='stalk'){
+                        shark.targetX=player.x;shark.x+=(shark.targetX-shark.x)*(1-Math.exp(-7*dt));
+                        shark.time+=dt;
+                        if(player.y>SEA_Y-26&&player.vy>=0)beginBreach();
+                    }
+                }else if(shark.mode==='stalk'){shark.mode='idle';shark.time=0;}
+            }
+            if(shark.mode==='breach'){
+                shark.time+=dt;
+                const pose=sharkPose();
+                if(status==='result'&&failReason==='water'){
+                    if(shark.time>.5&&shark.time<.72){
+                        player.state='caught';player.x=shark.x;
+                        player.y=SEA_Y+(pose.mouthY+10-SEA_Y)*clamp((shark.time-.5)/.22,0,1);
+                    }
+                    if(shark.time>=.72&&!shark.snapped){
+                        shark.snapped=true;player.state='eaten';
+                        emitSplash(shark.x,SEA_Y,shark.mega?36:22);
+                        playSE('hit');
+                    }
+                }
+                if(shark.time>=1.65){shark.mode='idle';shark.time=0;}
+            }
+        }
+        function drawSky(){
+            const sky=ctx.createLinearGradient(0,0,0,460);
+            sky.addColorStop(0,'#167caf');sky.addColorStop(.52,'#72c8df');sky.addColorStop(1,'#e0f2e8');
+            ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+            const sun=ctx.createRadialGradient(325,76,3,325,76,105);
+            sun.addColorStop(0,'rgba(255,250,213,.95)');sun.addColorStop(.17,'rgba(255,250,220,.4)');sun.addColorStop(1,'rgba(255,250,220,0)');
+            ctx.fillStyle=sun;ctx.fillRect(210,0,190,190);
+            for(let i=0;i<6;i++){
+                const speed=reducedMotion?0:3+i*.8;
+                const x=(i*111+sceneTime*speed)%(W+220)-150;
+                const y=42+i*59, width=140+(i%3)*45;
+                ctx.globalAlpha=.48+(i%3)*.17;
+                if(imageReady(tropicalAtlas)){
+                    const sx=tropicalAtlas.naturalWidth/2, sy=tropicalAtlas.naturalHeight/2;
+                    ctx.drawImage(tropicalAtlas,0,sy*.21,sx,sy*.51,x,y,width,width*.51);
+                }else{
+                    const cloud=ctx.createRadialGradient(x+60,y+18,3,x+60,y+18,70);
+                    cloud.addColorStop(0,'#fff');cloud.addColorStop(1,'rgba(255,255,255,0)');
+                    ctx.fillStyle=cloud;ctx.fillRect(x,y-30,width,85);
+                }
+            }
+            ctx.globalAlpha=1;
+            // Atmospheric distant islands sit behind the ocean horizon.
+            ctx.fillStyle='#66a5b1';ctx.beginPath();ctx.moveTo(0,430);
+            ctx.bezierCurveTo(25,423,31,407,49,420);ctx.bezierCurveTo(77,430,98,413,119,430);ctx.closePath();ctx.fill();
+            ctx.fillStyle='#8abac0';ctx.beginPath();ctx.moveTo(265,430);
+            ctx.bezierCurveTo(300,416,300,411,321,420);ctx.bezierCurveTo(350,407,371,425,400,427);ctx.lineTo(400,433);ctx.closePath();ctx.fill();
+        }
+        function drawOcean(){
+            const sea=ctx.createLinearGradient(0,428,0,H);
+            sea.addColorStop(0,'#7bbfca');sea.addColorStop(.07,'#339dad');sea.addColorStop(.48,'#087d96');sea.addColorStop(1,'#054a6b');
+            ctx.fillStyle=sea;ctx.fillRect(0,430,W,H-430);
+            const glow=ctx.createRadialGradient(270,456,3,245,525,145);
+            glow.addColorStop(0,'rgba(167,242,221,.28)');glow.addColorStop(1,'rgba(137,236,231,0)');
+            ctx.fillStyle=glow;ctx.fillRect(0,430,W,170);
+            for(let row=0;row<27;row++){
+                const depth=row/26,y=432+depth*depth*168;
+                ctx.strokeStyle=`rgba(167,233,234,${.14+depth*.16})`;ctx.lineWidth=.4+depth*1.1;
+                ctx.beginPath();
+                for(let x=-15;x<=W+15;x+=8){
+                    const wave=Math.sin(x*(.035-depth*.016)+sceneTime*(.7+depth)+row*1.72);
+                    ctx.lineTo(x,y+wave*(.4+depth*3));
+                }
+                ctx.stroke();
+            }
+            for(let i=0;i<90;i++){
+                const y=435+(i*47%160),perspective=(y-430)/170;
+                const x=(i*73+sceneTime*(3+perspective*6))%W;
+                const pulse=.5+.5*Math.sin(sceneTime*1.4+i);
+                ctx.fillStyle=`rgba(225,255,245,${pulse*.24})`;
+                ctx.fillRect(x,y,2+perspective*12,.5+perspective*.6);
+            }
+            // Shallow turquoise water and soft foam around the landing island.
+            const shallow=ctx.createRadialGradient(200,563,20,200,563,100);
+            shallow.addColorStop(0,'rgba(93,236,198,.5)');shallow.addColorStop(1,'rgba(93,236,198,0)');
+            ctx.fillStyle=shallow;ctx.fillRect(90,520,220,80);
+        }
+        function drawIsland(){
+            const width=landing.end-landing.start;
+            ctx.fillStyle='rgba(0,39,57,.35)';ctx.beginPath();ctx.ellipse(203,568,width*.67,14,0,0,Math.PI*2);ctx.fill();
+            if(imageReady(tropicalAtlas)){
+                const sw=tropicalAtlas.naturalWidth/2,sh=tropicalAtlas.naturalHeight/2;
+                const dw=width/.78,scale=dw/sw;
+                ctx.drawImage(tropicalAtlas,sw,0,sw,sh*.86,200-dw/2,GROUND_Y-sh*.55*scale,dw,sh*.86*scale);
+            }else{
+                const sand=ctx.createLinearGradient(0,GROUND_Y,0,580);sand.addColorStop(0,'#e9d7a8');sand.addColorStop(1,'#97785c');
+                ctx.fillStyle=sand;ctx.beginPath();ctx.ellipse(200,551,width*.62,28,0,0,Math.PI*2);ctx.fill();
+                ctx.fillStyle='#57914b';ctx.beginPath();ctx.ellipse(200,GROUND_Y+3,width/2,11,0,0,Math.PI*2);ctx.fill();
+            }
+            // The thin landing mat is deliberately aligned to the feet collision plane.
+            const mat=ctx.createLinearGradient(0,GROUND_Y,0,GROUND_Y+6);
+            mat.addColorStop(0,'#fff0b7');mat.addColorStop(1,'#c6a66a');
+            ctx.fillStyle='rgba(39,65,20,.4)';ctx.beginPath();ctx.ellipse(200,GROUND_Y+5,width*.43,6,0,0,Math.PI*2);ctx.fill();
+            ctx.fillStyle=mat;ctx.fillRect(landing.start+8,GROUND_Y,width-16,4);
+            ctx.strokeStyle='#fef8d9';ctx.lineWidth=1;
+            for(let x=landing.start+13;x<landing.end-8;x+=12){ctx.beginPath();ctx.moveTo(x,GROUND_Y);ctx.lineTo(x,GROUND_Y+4);ctx.stroke();}
+            const fx=200+width*.32;
+            ctx.strokeStyle='#f9f0d5';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(fx,GROUND_Y);ctx.lineTo(fx,GROUND_Y-26);ctx.stroke();
+            ctx.fillStyle='#edb443';ctx.beginPath();ctx.moveTo(fx+1,GROUND_Y-26);ctx.lineTo(fx+16,GROUND_Y-23);ctx.lineTo(fx+1,GROUND_Y-17);ctx.closePath();ctx.fill();
+            ctx.font='bold 10px sans-serif';ctx.textAlign='center';ctx.fillStyle='#173b37';
+            ctx.fillText('着地点',200,GROUND_Y+17);
+        }
+        function drawFin(x,y,size,flip){
+            ctx.save();ctx.translate(x,y);ctx.scale(flip? -1:1,1);
+            const fin=ctx.createLinearGradient(-size,-size,0,0);fin.addColorStop(0,'#597780');fin.addColorStop(1,'#193944');
+            ctx.fillStyle=fin;ctx.beginPath();ctx.moveTo(-size*.7,1);ctx.quadraticCurveTo(-size*.05,-size*.15,size*.1,-size);ctx.quadraticCurveTo(size*.55,-size*.85,size*.55,0);ctx.closePath();ctx.fill();
+            ctx.strokeStyle='rgba(185,245,246,.7)';ctx.lineWidth=1;ctx.beginPath();ctx.ellipse(0,1,size*1.15,3,0,0,Math.PI);ctx.stroke();ctx.restore();
+        }
+        function drawSharks(){
+            if(shark.mode!=='breach'){
+                const danger=shark.mode==='stalk';
+                const x=danger?shark.x:52+Math.sin(sceneTime*.36)*22;
+                const radius=danger?(shark.mega?67:42):30;
+                ctx.fillStyle=shark.mega?'rgba(0,22,38,.5)':'rgba(0,34,49,.32)';
+                ctx.beginPath();ctx.ellipse(x,SEA_Y+13,radius,7,0,0,Math.PI*2);ctx.fill();
+                drawFin(x,SEA_Y+8+Math.sin(sceneTime*2),danger&&shark.mega?28:16,x>200);
+                if(!danger)drawFin(355+Math.sin(sceneTime*.3)*18,SEA_Y+20,12,true);
+                if(danger){
+                    ctx.strokeStyle='rgba(215,250,244,.55)';ctx.lineWidth=1;
+                    ctx.beginPath();ctx.ellipse(x,SEA_Y+10,32+(Math.sin(sceneTime*4)+1)*5,6,0,0,Math.PI*2);ctx.stroke();
+                }
+                return;
+            }
+            const pose=sharkPose();const closed=shark.time>=.72;
+            ctx.save();ctx.translate(shark.x,pose.top);if(shark.x>200)ctx.scale(-1,1);
+            if(shark.mega&&imageReady(megalodonAtlas)){
+                const sw=megalodonAtlas.naturalWidth/2,sh=megalodonAtlas.naturalHeight;
+                ctx.drawImage(megalodonAtlas,closed?sw:0,0,sw,sh,-pose.mouthX,0,pose.size,pose.size);
+            }else if(imageReady(tropicalAtlas)){
+                const sw=tropicalAtlas.naturalWidth/2,sh=tropicalAtlas.naturalHeight/2;
+                ctx.drawImage(tropicalAtlas,closed?sw:0,sh,sw,sh,-pose.mouthX,0,pose.size,pose.size);
+            }else if(sharkLoaded){ctx.drawImage(imgShark,350,180,340,360,-pose.mouthX,0,pose.size,pose.size);}
+            ctx.restore();
+        }
+        function drawSeaForeground(){
+            const veil=ctx.createLinearGradient(0,SEA_Y+24,0,H);
+            veil.addColorStop(0,'rgba(3,82,111,0)');veil.addColorStop(1,'rgba(2,66,90,.88)');
+            ctx.fillStyle=veil;ctx.fillRect(0,SEA_Y+24,W,H-SEA_Y-24);
+            for(let i=0;i<3;i++){
+                ctx.strokeStyle=`rgba(183,246,236,${.25-i*.05})`;ctx.lineWidth=1.4;
+                ctx.beginPath();for(let x=0;x<=W;x+=7)ctx.lineTo(x,SEA_Y+26+i*12+Math.sin(x*.045+sceneTime*2+i)*2);ctx.stroke();
+            }
+        }
+        function drawSplash(){
+            for(const p of splash){
+                ctx.fillStyle=`rgba(219,255,250,${Math.min(1,p.life*1.5)})`;
+                ctx.beginPath();ctx.ellipse(p.x,p.y,1.4,2.8,Math.atan2(p.vy,p.vx),0,Math.PI*2);ctx.fill();
+            }
+            if(shark.snapped&&shark.mode==='breach'&&shark.time<1.35){
+                const t=shark.time-.72;ctx.save();
+                ctx.globalAlpha=clamp(1-t/.7,0,1);ctx.textAlign='center';
+                ctx.font=`900 ${shark.mega?27:23}px sans-serif`;ctx.lineWidth=5;ctx.strokeStyle='#fff6db';ctx.fillStyle='#133c4c';
+                const x=clamp(shark.x,65,335),y=452-t*30;
+                ctx.strokeText('ガブッ！',x,y);ctx.fillText('ガブッ！',x,y);ctx.restore();
+            }
+            if(status==='running'&&shark.mode==='stalk'){
+                const label=shark.mega?'巨大な影…メガロドン！':'水面にサメの影…';
+                ctx.font='bold 12px sans-serif';ctx.textAlign='center';
+                const width=ctx.measureText(label).width+22;
+                ctx.fillStyle='rgba(9,48,68,.78)';ctx.beginPath();ctx.roundRect(200-width/2,451,width,25,12);ctx.fill();
+                ctx.fillStyle='#fff0bb';ctx.fillText(label,200,468);
+            }
+        }
+
         function drawPlayer() {
+            if(player.state==='eaten')return;
             ctx.save();ctx.translate(player.x,player.y);
-            if(player.state==='water') {
+            if(player.state==='water'||player.state==='caught') {
                 if(imgWater.complete&&imgWater.naturalWidth)ctx.drawImage(imgWater,-50,-76,100,100);
-                ctx.strokeStyle='#e3faff';ctx.lineWidth=3;ctx.beginPath();ctx.ellipse(0,1,22,4,0,0,Math.PI*2);ctx.stroke();
+                if(player.state==='water'){ctx.strokeStyle='#e3faff';ctx.lineWidth=3;ctx.beginPath();ctx.ellipse(0,1,22,4,0,0,Math.PI*2);ctx.stroke();}
             } else {
                 let image=imgNormal;
                 if(player.state==='landed')image=imgLanded;
@@ -686,16 +888,7 @@
         }
         function render() {
             ctx.clearRect(0,0,W,H);
-            ctx.fillStyle='rgba(255,255,255,.75)';
-            for(let i=0;i<5;i++) {
-                ctx.beginPath();ctx.ellipse((i*100+elapsed*7)%(W+80)-40,80+i*70,28,10,0,0,Math.PI*2);ctx.fill();
-            }
-            ctx.fillStyle='#188bcc';ctx.fillRect(0,SEA_Y,W,H-SEA_Y);
-            ctx.strokeStyle='#97e5ff';ctx.lineWidth=2;
-            for(let i=0;i<3;i++) {
-                ctx.beginPath();for(let x=0;x<=W;x+=10)ctx.lineTo(x,SEA_Y+12+i*15+Math.sin(x*.04+elapsed*3)*3);ctx.stroke();
-            }
-            drawSharks();drawIsland();
+            drawSky();drawOcean();drawSharks();drawIsland();
             for(const b of karasus) {
                 if(elapsed<b.delay)continue;
                 if(karasuLoaded) {
@@ -704,7 +897,7 @@
                     ctx.drawImage(imgKarasu,360,150,390,290,-36,-27,72,54);ctx.restore();
                 } else {ctx.font='42px sans-serif';ctx.textAlign='center';ctx.fillText('🦅',b.x+36,b.y+42);}
             }
-            drawPlayer();
+            drawPlayer();drawSeaForeground();drawSplash();
             const level=Math.round(Math.abs(wind.natural)/8);
             document.getElementById('windIndicator').textContent=level===0?'自然風：ほぼ無風':`自然風：${wind.natural<0?'◀':'▶'} ${level} ｜ ${wind.natural<0?'左':'右'}へ流される`;
             document.getElementById('flightInfo').textContent=`${STAGES[currentStage-1].label} ｜ A：${player.cooldown>0?player.cooldown.toFixed(1)+'秒で回復':'ふわり OK'} ｜ 最高着地 ${record.bestAccuracy}点`;
@@ -740,6 +933,7 @@
         let lastTime=null, accumulator=0;
         function gameLoop(time) {
             const dt=lastTime===null?0:Math.min(.1,(time-lastTime)/1000);lastTime=time;
+            if(status!=='paused')sceneTime+=reducedMotion?0:dt;
             if(status==='running'||status==='result') {
                 accumulator+=dt;
                 while(accumulator>=STEP){step(STEP);accumulator-=STEP;}
@@ -748,7 +942,7 @@
         }
         resizeCanvas();
         showOverlay('パラシュート・ボーヤ',
-            '左右：風を起こして移動\nA／スペース：ふわりと浮く\n浮く力は1秒で回復\n\nカラスを避けて、\n島の目印へ着地しよう！\n\n逆方向の風で減速できるよ',
+            '左右：風を起こして移動\nA／スペース：ふわりと浮く\n浮く力は1秒で回復\n\nカラスを避けて、\n島の目印へ着地しよう！\n\n逆方向で減速。サメに注意！',
             'ステージ1をはじめる',()=>initStage(1));
         requestAnimationFrame(gameLoop);
 
